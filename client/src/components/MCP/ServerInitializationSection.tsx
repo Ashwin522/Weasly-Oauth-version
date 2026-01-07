@@ -41,7 +41,10 @@ export default function ServerInitializationSection({
     cancelOAuthFlow(serverName);
   }, [cancelOAuthFlow, serverName]);
 
-  if (isConnected && (requiresOAuth || hasCustomUserVars)) {
+  // If the server is marked OAuth-enabled, always show the reinitialize/auth controls
+  const forceOAuth = requiresOAuth === true;
+
+  if (isConnected && (requiresOAuth || forceOAuth || hasCustomUserVars)) {
     return (
       <div className="flex justify-start">
         <button
@@ -56,7 +59,7 @@ export default function ServerInitializationSection({
     );
   }
 
-  if (isConnected) {
+  if (isConnected && !forceOAuth) {
     return null;
   }
 

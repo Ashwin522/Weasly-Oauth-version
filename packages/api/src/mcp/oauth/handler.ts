@@ -26,6 +26,39 @@ export class MCPOAuthHandler {
   private static readonly FLOW_TTL = 10 * 60 * 1000; // 10 minutes
 
   /**
+   * Tries S256 first, falls back to plain if the auth server rejects S256.
+   */
+  private static async startAuthorizationWithFallback(
+    serverUrl: string,
+    options: Parameters<typeof startAuthorization>[1],
+  ) {
+    const methods: Array<'S256' | 'plain'> = ['S256', 'plain'];
+    let lastError: unknown;
+
+    for (const method of methods) {
+      try {
+        const authOptions = {
+          ...(options ?? {}),
+          codeChallengeMethod: method,
+        } as Parameters<typeof startAuthorization>[1] & { codeChallengeMethod?: 'S256' | 'plain' };
+
+        return await startAuthorization(serverUrl, authOptions);
+      } catch (error) {
+        lastError = error;
+        const message = error instanceof Error ? error.message : String(error);
+        logger.warn(
+          `[MCPOAuth] startAuthorization failed with ${method}: ${message}. ${method === 'S256' ? 'Retrying with plain...' : 'No more fallbacks.'}`,
+        );
+        if (method === 'plain') {
+          throw error;
+        }
+      }
+    }
+
+    throw lastError;
+  }
+
+  /**
    * Discovers OAuth metadata from the server
    */
   private static async discoverMetadata(serverUrl: string): Promise<{
@@ -181,6 +214,11 @@ export class MCPOAuthHandler {
           authorization_endpoint: config.authorization_url,
           token_endpoint: config.token_url,
           issuer: serverUrl,
+          // Provide sensible defaults to satisfy downstream checks in the SDK
+          response_types_supported: ['code'],
+          grant_types_supported: ['authorization_code', 'refresh_token'],
+          code_challenge_methods_supported: ['S256', 'plain'],
+          token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post'],
           scopes_supported: config.scope?.split(' '),
         };
 
@@ -192,12 +230,15 @@ export class MCPOAuthHandler {
         };
 
         logger.debug(`[MCPOAuth] Starting authorization with pre-configured settings`);
-        const { authorizationUrl, codeVerifier } = await startAuthorization(serverUrl, {
-          metadata: metadata as unknown as SDKOAuthMetadata,
-          clientInformation: clientInfo,
-          redirectUrl: clientInfo.redirect_uris?.[0] || this.getDefaultRedirectUri(serverName),
-          scope: config.scope,
-        });
+        const { authorizationUrl, codeVerifier } = await this.startAuthorizationWithFallback(
+          serverUrl,
+          {
+            metadata: metadata as unknown as SDKOAuthMetadata,
+            clientInformation: clientInfo,
+            redirectUrl: clientInfo.redirect_uris?.[0] || this.getDefaultRedirectUri(serverName),
+            scope: config.scope,
+          },
+        );
 
         /** Add state parameter with flowId to the authorization URL */
         authorizationUrl.searchParams.set('state', flowId);
@@ -252,7 +293,7 @@ export class MCPOAuthHandler {
 
       try {
         logger.debug(`[MCPOAuth] Calling startAuthorization...`);
-        const authResult = await startAuthorization(serverUrl, {
+        const authResult = await this.startAuthorizationWithFallback(serverUrl, {
           metadata: metadata as unknown as SDKOAuthMetadata,
           clientInformation: clientInfo,
           redirectUrl: redirectUri,
@@ -589,7 +630,7 @@ export class MCPOAuthHandler {
       /** Auto-discover OAuth configuration for refresh */
       const oauthMetadata = await discoverAuthorizationServerMetadata(metadata.serverUrl);
 
-      if (!oauthMetadata.token_endpoint) {
+      if (!oauthMetadata || !oauthMetadata.token_endpoint) {
         throw new Error('No token endpoint found in OAuth metadata');
       }
 

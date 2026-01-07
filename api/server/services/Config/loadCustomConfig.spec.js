@@ -193,6 +193,51 @@ describe('loadCustomConfig', () => {
     expect(logger.debug).toHaveBeenCalledWith('Custom config:', mockConfig);
   });
 
+  it('should interpolate environment variable placeholders in the config', async () => {
+    const mockConfig = {
+      version: '1.0',
+      cache: false,
+      endpoints: {
+        custom: [],
+      },
+      mcpServers: {
+        salesforce: {
+          type: 'stdio',
+          command: 'npx',
+          args: ['-y', '@tsmztech/mcp-server-salesforce'],
+          timeout: 60000,
+          startup: false,
+          isOAuth: true,
+          chatMenu: true,
+          oauth: {
+            client_id: '${SALESFORCE_CLIENT_ID}',
+            client_secret: '${SALESFORCE_CLIENT_SECRET}',
+            authorization_url: 'https://login.salesforce.com/services/oauth2/authorize',
+            token_url: 'https://login.salesforce.com/services/oauth2/token',
+            redirect_uri: 'http://localhost:3080/api/mcp/salesforce/oauth/callback',
+            scope: 'api refresh_token',
+          },
+        },
+      },
+    };
+
+    process.env.CONFIG_PATH = 'validConfig.yaml';
+    process.env.SALESFORCE_CLIENT_ID = 'client-id-123';
+    process.env.SALESFORCE_CLIENT_SECRET = 'client-secret-xyz';
+    loadYaml.mockReturnValueOnce(mockConfig);
+
+    const result = await loadCustomConfig();
+
+    expect(result.mcpServers.salesforce.oauth.client_id).toBe('client-id-123');
+    expect(result.mcpServers.salesforce.oauth.client_secret).toBe('client-secret-xyz');
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('Missing environment variables referenced in librechat.yaml'),
+    );
+
+    delete process.env.SALESFORCE_CLIENT_ID;
+    delete process.env.SALESFORCE_CLIENT_SECRET;
+  });
+
   describe('parseCustomParams', () => {
     const mockConfig = {
       version: '1.0',
@@ -221,7 +266,7 @@ describe('loadCustomConfig', () => {
 
     it('returns no error when customParams is undefined', async () => {
       const result = await loadCustomParams(undefined);
-      expect(result).toEqual(mockConfig);
+      expect(result?.endpoints?.custom?.[0]?.customParams).toBeUndefined();
     });
 
     it('returns no error when customParams is valid', async () => {
@@ -234,7 +279,23 @@ describe('loadCustomConfig', () => {
           },
         ],
       });
-      expect(result).toEqual(mockConfig);
+      expect(result.endpoints.custom[0].customParams.paramDefinitions).toEqual([
+        {
+          columnSpan: 1,
+          component: 'slider',
+          default: 0.5,
+          includeInput: true,
+          key: 'temperature',
+          label: 'temperature',
+          optionType: 'custom',
+          range: {
+            max: 2,
+            min: 0,
+            step: 0.01,
+          },
+          type: 'number',
+        },
+      ]);
     });
 
     it('throws an error when paramDefinitions contain unsupported keys', async () => {

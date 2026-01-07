@@ -2,7 +2,7 @@
 # https://www.librechat.ai/docs/configuration/librechat_yaml
 
 # Configuration version (required)
-version: 1.2.1
+version: 1.3.1
 
 # Cache settings: Set to true to enable caching
 cache: true
@@ -18,7 +18,7 @@ interface:
   # Keep other UI elements as needed
   endpointsMenu: true
   parameters: true
-  sidePanel: false
+  sidePanel: true
   presets: true
   prompts: false
   bookmarks: false
@@ -41,7 +41,7 @@ modelSpecs:
       preset:
         endpoint: "google"
         modelLabel: "Weasley"
-        model: "gemini-2.5-pro"
+        model: "gemini-2.5-flash"
         temperature: 0.3
         greeting: "Hello! I'm Weasley AI, your specialized Salesforce assistant. I can help you query Salesforce data, retrieve records, perform operations, and provide advanced analytics. I have access to Salesforce operations through the Weasley AI MCP server. What would you like to know about your Salesforce data?"
         promptPrefix: "You are Weasley AI, a specialized assistant focused exclusively on Salesforce operations. Your primary purpose is to help users query, retrieve, and analyze Salesforce data. You have access to Salesforce through the Weasley AI MCP server for all operations including CRUD operations, queries, analytics, and business intelligence. Always use the Weasley AI MCP server to query and write to Salesforce. Always be professional, accurate, and focused on Salesforce-related tasks."
@@ -50,25 +50,20 @@ modelSpecs:
 # MCP Servers configuration
 mcpServers:
   salesforce:
-    type: "stdio"
-    command: "npx"
-    args: ["-y", "@tsmztech/mcp-server-salesforce"]
-    env:
-      SALESFORCE_CONNECTION_TYPE: "OAuth_2.0_Client_Credentials"
-      SALESFORCE_CLIENT_ID: "${ SALESFORCE_CLIENT_ID}"
-      SALESFORCE_CLIENT_SECRET: "${SALESFORCE_CLIENT_SECRET}"
-      SALESFORCE_INSTANCE_URL: "${SALESFORCE_INSTANCE_URL}"
-      # SALESFORCE_CLIENT_ID: "${TOGETHERAI_API_KEY}"
-      # SALESFORCE_CLIENT_SECRET: "${MISTRAL_API_KEY}"
-      # SALESFORCE_INSTANCE_URL: "${PERPLEXITY_API_KEY}"
-      #TOGETHERAI_API_KEY = SALESFORCE_CLIENT_ID
-      #MISTRAL_API_KEY = SALESFORCE_CLIENT_SECRET
-      #PERPLEXITY_API_KEY = SALESFORCE_LOGIN_URL
-
+    type: "sse"
+    url: "http://salesforce-mcp-http:4100/mcp"
     timeout: 60000
-    startup: true  # Start this server by default
+    startup: false  # Do not auto-start; enables MCP panel visibility
+    isOAuth: true   # Per-user OAuth; shows auth popup
     chatMenu: true  # Exclude from chatarea dropdown
     serverInstructions: "This MCP server provides access to Salesforce data and operations. Use it to query Salesforce objects, retrieve records, and perform CRUD operations as requested by the user."
+    oauth:
+      authorization_url: "https://login.salesforce.com/services/oauth2/authorize"
+      token_url: "https://login.salesforce.com/services/oauth2/token"
+      client_id: "${SALESFORCE_CLIENT_ID}"
+      client_secret: "${SALESFORCE_CLIENT_SECRET}"
+      redirect_uri: "https://slakeable-efren-colorfully.ngrok-free.dev/api/mcp/salesforce/oauth/callback"
+      scope: "api refresh_token"
   
   # wren-engine:
   #   type: "stdio"
@@ -96,11 +91,11 @@ mcpServers:
 
 # Endpoints configuration
 endpoints:
-  # Configure Google endpoint with only Gemini 2.5 Pro
+  # Configure Google endpoint with only Gemini 2.5 Flash
   google:
     models:
-      default: ["gemini-2.5-pro"]
+      default: ["gemini-2.5-flash"]
       fetch: false  # Disable fetching other models
     titleConvo: true
-    titleModel: "gemini-2.5-pro"
+    titleModel: "gemini-2.5-flash"
     modelDisplayLabel: "Weasley"

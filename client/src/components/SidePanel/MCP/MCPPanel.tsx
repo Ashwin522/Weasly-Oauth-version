@@ -51,6 +51,8 @@ function MCPPanelContent() {
       iconPath: null,
       config: {
         ...config,
+        // Expose OAuth flag to the panel so users can always reinit/auth
+        isOAuth: config.isOAuth || !!config.oauth,
         customUserVars: config.customUserVars ?? {},
       },
     }));

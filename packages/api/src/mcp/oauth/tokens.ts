@@ -18,6 +18,7 @@ interface StoreTokensParams {
     accessToken?: IToken | null;
     refreshToken?: IToken | null;
     clientInfoToken?: IToken | null;
+    metadataToken?: IToken | null;
   };
 }
 
@@ -214,6 +215,38 @@ export class MCPTokenStorage {
         }
       }
 
+      /** Store provider-specific metadata (e.g., Salesforce instance_url) */
+      const instanceUrl = (tokens as MCPOAuthTokens).instance_url;
+      if (typeof instanceUrl === 'string') {
+        logger.debug(`${logPrefix} Storing metadata with instance_url for user-scoped requests`);
+        const encryptedMetadata = await encryptV2(JSON.stringify({ instance_url: instanceUrl }));
+        const metadataData = {
+          userId,
+          type: 'mcp_oauth_metadata',
+          identifier: `${identifier}:metadata`,
+          token: encryptedMetadata,
+          expiresIn: 365 * 24 * 60 * 60,
+        };
+
+        if (findToken && updateToken) {
+          const existingMetadata =
+            existingTokens?.metadataToken !== undefined
+              ? existingTokens.metadataToken
+              : await findToken({ userId, identifier: `${identifier}:metadata` });
+
+          if (existingMetadata) {
+            await updateToken({ userId, identifier: `${identifier}:metadata` }, metadataData);
+            logger.debug(`${logPrefix} Updated existing metadata token`);
+          } else {
+            await createToken(metadataData);
+            logger.debug(`${logPrefix} Created metadata token`);
+          }
+        } else {
+          await createToken(metadataData);
+          logger.debug(`${logPrefix} Created metadata token (no update methods available)`);
+        }
+      }
+
       logger.debug(`${logPrefix} Stored OAuth tokens`);
     } catch (error) {
       const logPrefix = this.getLogPrefix(userId, serverName);
@@ -237,6 +270,23 @@ export class MCPTokenStorage {
 
     try {
       const identifier = `mcp:${serverName}`;
+
+      /** Metadata for provider-specific fields (e.g., Salesforce instance_url) */
+      let metadataToken: IToken | null = null;
+      let metadataPayload: Record<string, unknown> | null = null;
+      try {
+        metadataToken = await findToken({
+          userId,
+          type: 'mcp_oauth_metadata',
+          identifier: `${identifier}:metadata`,
+        });
+        if (metadataToken) {
+          const decryptedMetadata = await decryptV2(metadataToken.token);
+          metadataPayload = JSON.parse(decryptedMetadata);
+        }
+      } catch (metadataError) {
+        logger.warn(`${logPrefix} Failed to load OAuth metadata`, metadataError);
+      }
 
       // Get access token
       const accessTokenData = await findToken({
@@ -305,21 +355,25 @@ export class MCPTokenStorage {
             logger.debug(`${logPrefix} No client info found`);
           }
 
-          const metadata = {
+          const refreshMetadata = {
             userId,
             serverName,
             identifier,
             clientInfo,
           };
 
-          const newTokens = await refreshTokens(decryptedRefreshToken, metadata);
+          const newTokens = await refreshTokens(decryptedRefreshToken, refreshMetadata);
+          const refreshedTokens: MCPOAuthTokens = {
+            ...(metadataPayload ?? {}),
+            ...newTokens,
+          };
 
           // Store the refreshed tokens (handles both create and update)
           // Pass existing token state to avoid duplicate DB calls
           await this.storeTokens({
             userId,
             serverName,
-            tokens: newTokens,
+            tokens: refreshedTokens,
             createToken,
             updateToken,
             findToken,
@@ -328,11 +382,12 @@ export class MCPTokenStorage {
               accessToken: accessTokenData, // We know this is expired/missing
               refreshToken: refreshTokenData, // We already have this
               clientInfoToken: clientInfoData, // We already looked this up
+              metadataToken, // Store/update metadata alongside refreshed tokens
             },
           });
 
           logger.info(`${logPrefix} Successfully refreshed and stored OAuth tokens`);
-          return newTokens;
+          return refreshedTokens;
         } catch (refreshError) {
           logger.error(`${logPrefix} Failed to refresh tokens`, refreshError);
           // Check if it's an unauthorized_client error (refresh not supported)
@@ -370,6 +425,14 @@ export class MCPTokenStorage {
 
       if (refreshTokenData) {
         tokens.refresh_token = await decryptV2(refreshTokenData.token);
+      }
+
+      const instanceUrlFromMetadata =
+        metadataPayload && typeof metadataPayload === 'object'
+          ? (metadataPayload as Record<string, unknown>).instance_url
+          : undefined;
+      if (typeof instanceUrlFromMetadata === 'string') {
+        tokens.instance_url = instanceUrlFromMetadata;
       }
 
       logger.debug(`${logPrefix} Loaded existing OAuth tokens from storage`);

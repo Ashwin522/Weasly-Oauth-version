@@ -19,6 +19,46 @@ const defaultConfigPath = path.resolve(projectRoot, 'librechat.yaml');
 
 let i = 0;
 
+function interpolateEnvVars(config) {
+  const missingVars = new Set();
+
+  const interpolate = (value) => {
+    if (Array.isArray(value)) {
+      return value.map(interpolate);
+    }
+
+    if (value && typeof value === 'object') {
+      return Object.entries(value).reduce((acc, [key, val]) => {
+        acc[key] = interpolate(val);
+        return acc;
+      }, Array.isArray(value) ? [] : {});
+    }
+
+    if (typeof value === 'string') {
+      return value.replace(/\$\{([^}]+)\}/g, (match, varName) => {
+        const envValue = process.env[varName];
+        if (typeof envValue === 'undefined') {
+          missingVars.add(varName);
+          return match;
+        }
+        return envValue;
+      });
+    }
+
+    return value;
+  };
+
+  const interpolatedConfig = interpolate(config);
+
+  if (missingVars.size > 0) {
+    logger.warn(
+      `Missing environment variables referenced in librechat.yaml: ${Array.from(missingVars).join(', ')}`,
+    );
+  }
+
+  return interpolatedConfig;
+}
+
 /**
  * Load custom configuration files and caches the object if the `cache` field at root is true.
  * Validation via parsing the config file with the config schema.
@@ -67,6 +107,8 @@ async function loadCustomConfig(printConfig = true) {
       return null;
     }
   }
+
+  customConfig = interpolateEnvVars(customConfig);
 
   const result = configSchema.strict().safeParse(customConfig);
   if (result?.error?.errors?.some((err) => err?.path && err.path?.includes('imageOutputType'))) {

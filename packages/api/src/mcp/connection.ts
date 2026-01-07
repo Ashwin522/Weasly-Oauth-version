@@ -110,6 +110,15 @@ export class MCPConnection extends EventEmitter {
     return `[MCP]${userPart}[${this.serverName}]`;
   }
 
+  /** Returns per-user Salesforce instance URL when available */
+  private getSalesforceInstanceUrl(): string | null {
+    if (!this.oauthTokens || !this.serverName.toLowerCase().includes('salesforce')) {
+      return null;
+    }
+    const { instance_url } = this.oauthTokens as MCPOAuthTokens;
+    return typeof instance_url === 'string' ? instance_url : null;
+  }
+
   public static getInstance(
     serverName: string,
     options: t.MCPOptions,
@@ -189,6 +198,10 @@ export class MCPConnection extends EventEmitter {
           if (this.oauthTokens?.access_token) {
             headers['Authorization'] = `Bearer ${this.oauthTokens.access_token}`;
           }
+          const salesforceInstanceUrl = this.getSalesforceInstanceUrl();
+          if (salesforceInstanceUrl) {
+            headers['x-salesforce-instance-url'] = salesforceInstanceUrl;
+          }
 
           const transport = new SSEClientTransport(url, {
             requestInit: {
@@ -234,6 +247,10 @@ export class MCPConnection extends EventEmitter {
           const headers = { ...options.headers };
           if (this.oauthTokens?.access_token) {
             headers['Authorization'] = `Bearer ${this.oauthTokens.access_token}`;
+          }
+          const salesforceInstanceUrl = this.getSalesforceInstanceUrl();
+          if (salesforceInstanceUrl) {
+            headers['x-salesforce-instance-url'] = salesforceInstanceUrl;
           }
 
           const transport = new StreamableHTTPClientTransport(url, {

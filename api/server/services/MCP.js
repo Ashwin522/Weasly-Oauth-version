@@ -256,7 +256,17 @@ async function getMCPSetupData(userId) {
   const mcpManager = getMCPManager(userId);
   const appConnections = mcpManager.getAllConnections() || new Map();
   const userConnections = mcpManager.getUserConnections(userId) || new Map();
-  const oauthServers = mcpManager.getOAuthServers() || new Set();
+
+  /**
+   * Ensure we treat servers with OAuth config as OAuth-enabled even if they
+   * haven't emitted the oauthRequired event yet (e.g., when startup is false).
+   */
+  const oauthServers = new Set(mcpManager.getOAuthServers() || []);
+  for (const [name, cfg] of Object.entries(mcpConfig)) {
+    if (cfg?.oauth) {
+      oauthServers.add(name);
+    }
+  }
 
   return {
     mcpConfig,

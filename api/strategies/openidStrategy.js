@@ -1,13 +1,24 @@
 const undici = require('undici');
 const fetch = require('node-fetch');
 const passport = require('passport');
-const client = require('openid-client');
+// Lazy load openid-client as it's an ES module
+let client;
+let OpenIDStrategy;
 const jwtDecode = require('jsonwebtoken/decode');
 const { CacheKeys } = require('librechat-data-provider');
 const { HttpsProxyAgent } = require('https-proxy-agent');
 const { hashToken, logger } = require('@librechat/data-schemas');
-const { Strategy: OpenIDStrategy } = require('openid-client/passport');
 const { isEnabled, safeStringify, logHeaders } = require('@librechat/api');
+
+// Lazy load openid-client only when needed
+async function loadOpenIdClient() {
+  if (!client) {
+    client = await import('openid-client');
+    const passportModule = await import('openid-client/passport');
+    OpenIDStrategy = passportModule.Strategy;
+  }
+  return { client, OpenIDStrategy };
+}
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
 const { findUser, createUser, updateUser } = require('~/models');
 const { getBalanceConfig } = require('~/server/services/Config');
@@ -93,20 +104,7 @@ let openidConfig = null;
 
 //overload currenturl function because of express version 4 buggy req.host doesn't include port
 //More info https://github.com/panva/openid-client/pull/713
-
-class CustomOpenIDStrategy extends OpenIDStrategy {
-  currentUrl(req) {
-    const hostAndProtocol = process.env.DOMAIN_SERVER;
-    return new URL(`${hostAndProtocol}${req.originalUrl ?? req.url}`);
-  }
-  authorizationRequestParams(req, options) {
-    const params = super.authorizationRequestParams(req, options);
-    if (options?.state && !params.has('state')) {
-      params.set('state', options.state);
-    }
-    return params;
-  }
-}
+// CustomOpenIDStrategy is now defined inside setupOpenId() after OpenIDStrategy is loaded
 
 /**
  * Exchange the access token for a new access token using the on-behalf-of flow if required.
@@ -126,7 +124,8 @@ const exchangeAccessTokenIfNeeded = async (config, accessToken, sub, fromCache =
         return cachedToken.access_token;
       }
     }
-    const grantResponse = await client.genericGrantRequest(
+    const { client: openIdClient } = await loadOpenIdClient();
+    const grantResponse = await openIdClient.genericGrantRequest(
       config,
       'urn:ietf:params:oauth:grant-type:jwt-bearer',
       {
@@ -157,7 +156,8 @@ const exchangeAccessTokenIfNeeded = async (config, accessToken, sub, fromCache =
 const getUserInfo = async (config, accessToken, sub) => {
   try {
     const exchangedAccessToken = await exchangeAccessTokenIfNeeded(config, accessToken, sub);
-    return await client.fetchUserInfo(config, exchangedAccessToken, sub);
+    const { client: openIdClient } = await loadOpenIdClient();
+    return await openIdClient.fetchUserInfo(config, exchangedAccessToken, sub);
   } catch (error) {
     logger.warn(`[openidStrategy] getUserInfo: Error fetching user info: ${error}`);
     return null;
@@ -268,6 +268,24 @@ function convertToUsername(input, defaultValue = '') {
  */
 async function setupOpenId() {
   try {
+    // Load openid-client dynamically
+    const { client: openIdClient, OpenIDStrategy: OpenIDStrategyClass } = await loadOpenIdClient();
+    
+    // Define CustomOpenIDStrategy after OpenIDStrategy is loaded
+    class CustomOpenIDStrategy extends OpenIDStrategyClass {
+      currentUrl(req) {
+        const hostAndProtocol = process.env.DOMAIN_SERVER;
+        return new URL(`${hostAndProtocol}${req.originalUrl ?? req.url}`);
+      }
+      authorizationRequestParams(req, options) {
+        const params = super.authorizationRequestParams(req, options);
+        if (options?.state && !params.has('state')) {
+          params.set('state', options.state);
+        }
+        return params;
+      }
+    }
+    
     /** @type {ClientMetadata} */
     const clientMetadata = {
       client_id: process.env.OPENID_CLIENT_ID,
@@ -275,13 +293,13 @@ async function setupOpenId() {
     };
 
     /** @type {Configuration} */
-    openidConfig = await client.discovery(
+    openidConfig = await openIdClient.discovery(
       new URL(process.env.OPENID_ISSUER),
       process.env.OPENID_CLIENT_ID,
       clientMetadata,
       undefined,
       {
-        [client.customFetch]: customFetch,
+        [openIdClient.customFetch]: customFetch,
       },
     );
 

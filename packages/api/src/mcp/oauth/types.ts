@@ -89,6 +89,8 @@ export interface MCPOAuthTokens extends OAuthTokens {
   obtained_at: number;
   /** Calculated expiry time */
   expires_at?: number;
+  /** Salesforce instance URL for user-scoped requests */
+  instance_url?: string;
 }
 
 /** Extended OAuth tokens that may include refresh token expiry */

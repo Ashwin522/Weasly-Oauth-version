@@ -331,6 +331,14 @@ router.post('/:serverName/reinitialize', requireJwtAuth, async (req, res) => {
     logger.info(`[MCP Reinitialize] Disconnected existing server: ${serverName}`);
 
     const serverConfig = config.mcpServers[serverName];
+    // Ensure redirect_uri matches the host the user is actually using (avoids OAuth callback mismatches)
+    if (serverConfig.oauth) {
+      const host = req.get('host');
+      const protocol = req.protocol;
+      const redirectUri = `${protocol}://${host}/api/mcp/${serverName}/oauth/callback`;
+      serverConfig.oauth.redirect_uri = redirectUri;
+      logger.info(`[MCP Reinitialize] Using dynamic redirect_uri for ${serverName}: ${redirectUri}`);
+    }
     mcpManager.mcpConfigs[serverName] = serverConfig;
     let customUserVars = {};
     if (serverConfig.customUserVars && typeof serverConfig.customUserVars === 'object') {

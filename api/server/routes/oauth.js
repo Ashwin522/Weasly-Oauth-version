@@ -1,7 +1,15 @@
 // file deepcode ignore NoRateLimitingForLogin: Rate limiting is handled by the `loginLimiter` middleware
 const express = require('express');
 const passport = require('passport');
-const { randomState } = require('openid-client');
+// Lazy load openid-client as it's an ES module
+let randomState;
+async function getRandomState() {
+  if (!randomState) {
+    const openIdClient = await import('openid-client');
+    randomState = openIdClient.randomState;
+  }
+  return randomState;
+}
 const {
   checkBan,
   logHeaders,
@@ -106,10 +114,11 @@ router.get(
 /**
  * OpenID Routes
  */
-router.get('/openid', (req, res, next) => {
+router.get('/openid', async (req, res, next) => {
+  const randomStateFn = await getRandomState();
   return passport.authenticate('openid', {
     session: false,
-    state: randomState(),
+    state: randomStateFn(),
   })(req, res, next);
 });
 
